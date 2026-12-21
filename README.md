@@ -3,7 +3,7 @@
 > Paste a Korean contest notice → get eligibility verdict, evidence-grounded extraction, a checklist, and a calendar deadline — all in the browser, with no server and no API key required.
 
 **Live demo:** https://gamjja123.github.io/contest-lens/  
-**Demo video:** _(YouTube link — see `docs/DEVPOST_SUBMISSION.md`)_  
+**Demo video (1:43, Korean narration):** https://youtu.be/hakmDEZ1lUQ  
 **Tags:** `ai`, `agents`, `nlp`, `web`, `productivity`, `education`
 
 ---

@@ -3,6 +3,7 @@
 > One project, several hackathons (all rules checked: projects built inside each event window).
 > Built 2026-12-21 (KST). Live: https://gamjja123.github.io/contest-lens/
 > Repo: https://github.com/gamjja123/contest-lens
+> Demo video: https://youtu.be/hakmDEZ1lUQ
 
 ## Elevator pitch (60 chars-ish)
 Paste a Korean contest notice → eligibility verdict, evidence, checklist, .ics calendar. Browser-only multi-agent pipeline (rule NLP + built-in TF-IDF kNN + optional BYO-key LLM).
