@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ContestLens — 공모전 요강 판독 에이전트</title>
+  <meta name="description" content="공고문을 붙여넣으면 마감·자격·제출물을 읽어 참가 가능 여부와 할 일까지 정리해 주는 브라우저 기반 공모전 판독 에이전트" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">◎</span> ContestLens <span class="ver">v1.0</span></div>
+    <nav class="tabs" aria-label="주요 탭">
+      <button class="tab-btn active" data-tab="analyze">요강 판독</button>
+      <button class="tab-btn" data-tab="radar">내 레이더 <span class="count" id="radarCountBadge">56</span></button>
+      <button class="tab-btn" data-tab="about">구조 · 설정</button>
+    </nav>
+    <button class="profile-chip" id="profileChip" title="프로필 편집으로 이동">내 기준 <b id="profileChipText">무역 · 재학생 · 개인 · 무료 · 오프라인 불가</b></button>
+  </header>
+
+  <main>
+    <!-- ============ TAB: ANALYZE ============ -->
+    <section class="tab-panel active" id="tab-analyze">
+      <div class="hero">
+        <h1>공고문을 붙여넣으면, 참가 가능 여부와 할 일까지.</h1>
+        <p>ContestLens는 공고문에서 마감·참가비·자격·제출물·오프라인 참석 여부를 읽고, 내 프로필 기준과 대조해 판정과 체크리스트를 만듭니다.</p>
+        <div class="chips">
+          <span class="chip">① Extractor — 규칙 기반 판독 + 근거 문장</span>
+          <span class="chip">② TrackClassifier — 내장 TF-IDF kNN</span>
+          <span class="chip">③ DuplicateGuard — 중복 응모 검사</span>
+          <span class="chip">④ EligibilityJudge — 프로필 대조</span>
+          <span class="chip">⑤ ChecklistPlanner — .ics 알림</span>
+          <span class="chip">선택: LLM Interpreter (내 API 키)</span>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h2>공고문 입력</h2>
+          <label class="field" for="sampleSelect">예시 공고 불러오기</label>
+          <select id="sampleSelect"></select>
+          <label class="field" for="noticeInput">공고문 전문 (복사해서 붙여넣기)</label>
+          <textarea id="noticeInput" placeholder="예) 제1회 ○○ 공모전&#10;주최: ○○&#10;접수 기간: 2026.12.01 ~ 2027.01.15 18:00&#10;참가비: 무료&#10;참가 대상: 누구나 (개인 또는 팀)&#10;제출물: 참가신청서, 개인정보 동의서(자필 서명), 작품설명서&#10;접수 방법: 이메일 접수 ..."></textarea>
+          <div class="row" style="margin-top:12px">
+            <button class="btn primary" id="analyzeBtn">요강 판독하기</button>
+            <button class="btn ghost" id="clearBtn">지우기</button>
+            <span class="spacer"></span>
+            <label class="switch" title="설정 탭에서 API 키를 입력하면 실제 LLM으로 판독합니다"><input type="checkbox" id="llmToggle" /> LLM 판독 <span id="llmState" class="hint">(키 없음 → 규칙 엔진)</span></label>
+          </div>
+          <div id="historyWrap" style="margin-top:16px;display:none">
+            <h3 style="margin-bottom:4px">최근 판독 기록</h3>
+            <ul class="history" id="historyList"></ul>
+          </div>
+        </div>
+
+        <div class="card" id="resultCard">
+          <h2>판독 결과</h2>
+          <div id="resultPane">
+            <div class="empty-state">
+              <div class="big">◎</div>
+              <div>왼쪽에 공고문을 붙여넣고 <b>요강 판독하기</b>를 누르면<br/>판정 · 추출 근거 · 체크리스트가 여기에 나타납니다.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ TAB: RADAR ============ -->
+    <section class="tab-panel" id="tab-radar">
+      <div class="hero">
+        <h1>내 레이더 — 관리 중인 공모전 {n}</h1>
+        <p>공개 공모전 정보 데이터셋(제목·주최·마감·상금·제출 요건)을 브라우저에서 바로 검색·필터링합니다. 관심/지원 표시는 이 브라우저에만 저장됩니다.</p>
+      </div>
+      <div class="radar-controls">
+        <input type="text" id="radarSearch" placeholder="제목·주최·키워드 검색" />
+        <select id="radarTrack"><option value="">전체 트랙</option></select>
+        <select id="radarSort">
+          <option value="deadline">마감 빠른 순</option>
+          <option value="prize">상금 큰 순</option>
+          <option value="title">이름 순</option>
+        </select>
+        <label class="switch"><input type="checkbox" id="radarOpenOnly" /> 마감 안 지난 것만</label>
+        <span class="spacer"></span>
+        <span class="hint" id="radarCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="radar">
+          <thead>
+            <tr>
+              <th>D-day</th>
+              <th>공모전 · 주최</th>
+              <th>트랙</th>
+              <th>마감</th>
+              <th>상금</th>
+              <th>제출 요건</th>
+              <th>표시</th>
+            </tr>
+          </thead>
+          <tbody id="radarBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============ TAB: ABOUT / SETTINGS ============ -->
+    <section class="tab-panel" id="tab-about">
+      <div class="hero">
+        <h1>구조 · 설정</h1>
+        <p>ContestLens는 서버 없이 브라우저에서만 동작합니다. 데이터는 이 기기의 localStorage에, API 키는 탭을 닫으면 사라지는 sessionStorage에만 저장됩니다.</p>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <h2>내 프로필 (판정 기준)</h2>
+          <div class="form-grid">
+            <div>
+              <label class="field" for="pJob">직무</label>
+              <input type="text" id="pJob" />
+            </div>
+            <div>
+              <label class="field" for="pEdu">학력 · 소속</label>
+              <input type="text" id="pEdu" />
+            </div>
+            <div>
+              <label class="field" for="pAge">나이</label>
+              <input type="number" id="pAge" min="10" max="99" />
+            </div>
+            <div>
+              <label class="field" for="pRegion">지역</label>
+              <input type="text" id="pRegion" />
+            </div>
+            <div>
+              <label class="field" for="pMaxFee">허용 참가비(원)</label>
+              <input type="number" id="pMaxFee" min="0" step="1000" />
+            </div>
+            <div>
+              <label class="field" for="pTracks">선호 트랙 (쉼표로 구분)</label>
+              <input type="text" id="pTracks" />
+            </div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <label class="switch"><input type="checkbox" id="pStudent" /> 재학생</label>
+            <label class="switch"><input type="checkbox" id="pIndividual" /> 개인(1인)만</label>
+            <label class="switch"><input type="checkbox" id="pOffline" /> 오프라인 참석 허용</label>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button class="btn primary" id="pSave">프로필 저장</button>
+            <button class="btn ghost" id="pReset">기본값으로</button>
+          </div>
+          <p class="hint" style="margin-top:10px">기본 프로필: 무역 직무 · 대학 재학생 · 개인 참가 · 참가비 무료만 · 오프라인 참석 불가.</p>
+        </div>
+
+        <div class="card">
+          <h2>LLM 판독 설정 (선택 · 내 API 키)</h2>
+          <label class="field" for="llmProvider">제공자</label>
+          <select id="llmProvider">
+            <option value="none">사용 안 함 (내장 규칙 엔진)</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI 호환 API</option>
+          </select>
+          <label class="field" for="llmKey">API 키</label>
+          <input type="password" id="llmKey" placeholder="AIza... 또는 sk-..." autocomplete="off" />
+          <div class="form-grid">
+            <div>
+              <label class="field" for="llmModel">모델</label>
+              <input type="text" id="llmModel" placeholder="gemini-2.0-flash / gpt-4o-mini" />
+            </div>
+            <div>
+              <label class="field" for="llmBaseUrl">Base URL (OpenAI 호환)</label>
+              <input type="text" id="llmBaseUrl" placeholder="https://api.openai.com/v1" />
+            </div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn primary" id="llmSave">설정 적용</button>
+            <button class="btn ghost" id="llmClear">키 지우기</button>
+            <span class="hint" id="llmStatus">미설정</span>
+          </div>
+          <p class="hint" style="margin-top:10px">키는 sessionStorage에만 보관되며 요청은 브라우저에서 제공자 API로 직접 전송됩니다. 키가 없거나 호출이 실패하면 내장 규칙 엔진 결과를 그대로 사용합니다.</p>
+
+          <h3>동작 구조</h3>
+          <pre class="arch">공고문 텍스트
+   │
+   ▼
+[1] Extractor 에이전트 ── 정규식·사전 기반 판독 + 근거 span + 신뢰도
+   │
+   ├──▶ [LLM Interpreter] (선택: BYO 키, JSON 스키마 판독·병합)
+   ▼
+[2] TrackClassifier ── TF-IDF(char 2-gram) + 가중 kNN (내장 56건)
+[3] DuplicateGuard ── 제목 유사도(Jaccard bigram) + 주최 보정
+[4] EligibilityJudge ── 프로필 대조: 오프라인·참가비·학생·나이·팀·지역·마감
+[5] ChecklistPlanner ── 제출 요건별 체크리스트 + .ics (D-1, -2h 알림)
+   │
+   ▼
+판정 · 근거 · 체크리스트 · 캘린더</pre>
+          <p class="hint">모든 모듈은 브라우저에서 실행되는 순수 JavaScript(ES Modules)입니다. 빌드 도구·서버·DB가 없습니다.</p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:18px">
+        <h2>설계 메모</h2>
+        <ul style="margin:0;padding-left:18px;font-size:13px;color:var(--ink-2);display:grid;gap:6px">
+          <li><b>근거 우선</b>: 모든 추출 값에 근거 문장(evidence)과 신뢰도를 함께 보여 주어 사용자가 원문과 대조할 수 있습니다.</li>
+          <li><b>조용한 기본값</b>: 확실하지 않은 항목은 '통과'가 아니라 '확인 필요'로 분류해 과신하지 않습니다.</li>
+          <li><b>프라이버시</b>: 공고문과 프로필은 서버로 보내지 않습니다. LLM 키를 켤 때만 해당 제공자로 공고문이 전송됩니다.</li>
+          <li><b>한계</b>: 이미지로 된 공고문은 OCR이 필요하고, 규칙 엔진은 한국어·원화 표기를 기준으로 합니다. LLM 판독 모드로 보완할 수 있습니다.</li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="footer">
+      <span>ContestLens v1.0 · 브라우저 로컬 실행 · <span id="datasetMeta">데이터셋 로딩 중…</span></span>
+      <span>공개 공모전 정보 데이터셋 기반 · 개인정보 없음</span>
+    </div>
+  </main>
+
+  <div class="toast" id="toast"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

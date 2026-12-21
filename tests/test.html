@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8" /><title>ContestLens engine tests</title></head>
+<body>
+<pre id="out">running…</pre>
+<script type="module">
+import { SAMPLES } from '../data/samples.js';
+import { extractNotice } from '../engine/extractor.js';
+import { judgeEligibility, DEFAULT_PROFILE } from '../engine/judge.js';
+import { TrackClassifier, normalizeTrack } from '../engine/classifier.js';
+import { duplicateCheck } from '../engine/duplicate.js';
+import { buildICS, buildChecklist } from '../engine/planner.js';
+import { ContestLensPipeline } from '../engine/pipeline.js';
+
+const NOW = new Date(2026, 11, 21, 14, 0, 0);
+const results = [];
+const assert = (name, cond, detail = '') => results.push({ name, pass: !!cond, detail: cond ? '' : String(detail) });
+const byId = (id) => SAMPLES.find((s) => s.id === id);
+
+async function run() {
+  const dataset = await (await fetch('../data/radar.json')).json();
+  assert('dataset loaded (56 items)', dataset.length === 56, dataset.length);
+
+  // --- Extractor: sample 1
+  const r1 = extractNotice(byId('video-contest').text, { now: NOW });
+  assert('s1 deadline date', r1.fields.deadline.value === '2027-01-15', r1.fields.deadline.value);
+  assert('s1 deadline time', r1.fields.deadline.time === '18:00', r1.fields.deadline.time);
+  assert('s1 fee free', r1.fields.fee.value === 0, r1.fields.fee.value);
+  assert('s1 open to all', r1.fields.eligibility.openToAll === true, JSON.stringify(r1.fields.eligibility));
+  assert('s1 email channel', r1.fields.deliverables.channels.includes('이메일'), JSON.stringify(r1.fields.deliverables.channels));
+  assert('s1 docs', ['참가신청서', '개인정보 동의서', '작품설명서', 'AI 활용 내역'].every((d) => r1.fields.deliverables.docs.includes(d)), JSON.stringify(r1.fields.deliverables.docs));
+  assert('s1 signature', r1.fields.deliverables.signature === true);
+  assert('s1 prize top 5,000,000', r1.fields.prize.amountKRW === 5000000, r1.fields.prize.amountKRW);
+  assert('s1 media video', r1.fields.deliverables.media.includes('영상'));
+  assert('s1 offline not required', r1.fields.offline.required === false, JSON.stringify(r1.fields.offline));
+  assert('s1 evidence present', /접수 기간|마감|공모 기간/.test(r1.fields.deadline.evidence), r1.fields.deadline.evidence);
+
+  // --- Extractor: sample 2 (student team offline)
+  const r2 = extractNotice(byId('student-team-offline').text, { now: NOW });
+  assert('s2 studentOnly', r2.fields.eligibility.studentOnly === true, JSON.stringify(r2.fields.eligibility));
+  assert('s2 teamRequired', r2.fields.eligibility.teamRequired === true);
+  assert('s2 offline required', r2.fields.offline.required === true, JSON.stringify(r2.fields.offline));
+  assert('s2 deadline 2027-01-10 23:59', r2.fields.deadline.value === '2027-01-10' && r2.fields.deadline.time === '23:59', r2.fields.deadline.text);
+  assert('s2 prize 10,000,000', r2.fields.prize.amountKRW === 10000000, r2.fields.prize.amountKRW);
+
+  // --- Extractor: sample 3 naming
+  const r3 = extractNotice(byId('naming-contest').text, { now: NOW });
+  assert('s3 deadline 2026-12-31 18:00', r3.fields.deadline.value === '2026-12-31' && r3.fields.deadline.time === '18:00', r3.fields.deadline.text);
+  assert('s3 fee free', r3.fields.fee.value === 0);
+  assert('s3 open to all', r3.fields.eligibility.openToAll === true);
+  assert('s3 signature docs', r3.fields.deliverables.docs.includes('자필 서명'));
+  assert('s3 prize 1,000,000', r3.fields.prize.amountKRW === 1000000, r3.fields.prize.amountKRW);
+
+  // --- Extractor: sample 4 paid + offline
+  const r4 = extractNotice(byId('paid-offline').text, { now: NOW });
+  assert('s4 fee 30,000', r4.fields.fee.value === 30000, r4.fields.fee.value);
+  assert('s4 minAge 19', r4.fields.eligibility.minAge === 19, r4.fields.eligibility.minAge);
+  assert('s4 offline required', r4.fields.offline.required === true);
+  assert('s4 prize 30,000,000', r4.fields.prize.amountKRW === 30000000, r4.fields.prize.amountKRW);
+
+  // --- Extractor: sample 5 global hackathon
+  const r5 = extractNotice(byId('global-hackathon').text, { now: NOW });
+  assert('s5 studentOnly', r5.fields.eligibility.studentOnly === true, JSON.stringify(r5.fields.eligibility));
+  assert('s5 fee free', r5.fields.fee.value === 0);
+  assert('s5 deadline 2027-01-20 23:59', r5.fields.deadline.value === '2027-01-20' && r5.fields.deadline.time === '23:59', r5.fields.deadline.text);
+  assert('s5 usd prize', r5.fields.prize.usd === 10000, r5.fields.prize.usd);
+
+  // --- Extractor: sample 6 AI music
+  const r6 = extractNotice(byId('ai-music').text, { now: NOW });
+  assert('s6 google form channel', r6.fields.deliverables.channels.includes('구글폼'), JSON.stringify(r6.fields.deliverables.channels));
+  assert('s6 music media', r6.fields.deliverables.media.includes('음악'));
+  assert('s6 copyright doc', r6.fields.deliverables.docs.includes('저작권·활용 동의'));
+  assert('s6 offline false', r6.fields.offline.required === false, JSON.stringify(r6.fields.offline));
+
+  // --- Extractor: sample 7 small fee
+  const r7 = extractNotice(byId('small-fee').text, { now: NOW });
+  assert('s7 fee 5,000', r7.fields.fee.value === 5000, r7.fields.fee.value);
+
+  // --- Judge
+  const j1 = judgeEligibility(r1.fields, DEFAULT_PROFILE, NOW);
+  assert('j1 verdict eligible', j1.verdict === 'eligible', JSON.stringify(j1.findings));
+  const j2 = judgeEligibility(r2.fields, DEFAULT_PROFILE, NOW);
+  assert('j2 verdict blocked', j2.verdict === 'blocked', j2.verdict);
+  assert('j2 has offline block', j2.findings.some((f) => f.code === 'offline' && f.level === 'block'), 'no offline block');
+  assert('j2 has team block', j2.findings.some((f) => f.code === 'team' && f.level === 'block'), 'no team block');
+  const j4 = judgeEligibility(r4.fields, DEFAULT_PROFILE, NOW);
+  assert('j4 verdict blocked', j4.verdict === 'blocked', j4.verdict);
+  assert('j4 fee block', j4.findings.some((f) => f.code === 'fee-high' && f.level === 'block'));
+  const j7 = judgeEligibility(r7.fields, DEFAULT_PROFILE, NOW);
+  assert('j7 verdict check (small fee)', j7.verdict === 'check', j7.verdict);
+  assert('j7 fee-small warn', j7.findings.some((f) => f.code === 'fee-small' && f.level === 'warn'));
+  const j5 = judgeEligibility(r5.fields, DEFAULT_PROFILE, NOW);
+  assert('j5 verdict eligible', j5.verdict === 'eligible', JSON.stringify(j5.findings));
+
+  // profile variation: student false → s5 blocked
+  const j5b = judgeEligibility(r5.fields, { ...DEFAULT_PROFILE, student: false }, NOW);
+  assert('j5 profile variation blocked', j5b.verdict === 'blocked', j5b.verdict);
+
+  // past deadline
+  const rPast = extractNotice('제9회 테스트 공모전\n접수: 2026.12.01 ~ 2026.12.10 18:00\n참가비: 무료\n누구나', { now: NOW });
+  const jPast = judgeEligibility(rPast.fields, DEFAULT_PROFILE, NOW);
+  assert('past deadline blocked', jPast.findings.some((f) => f.code === 'deadline-passed' && f.level === 'block'), JSON.stringify(jPast.findings));
+
+  // --- Classifier
+  const clf = new TrackClassifier(dataset);
+  const c1 = clf.classify('제1회 AI 영상 공모전 「AI가 상상하는 중국」');
+  assert('clf exact video title', c1.label === 'AI 영상·숏폼', c1.label);
+  const c2 = clf.classify('NEXMUSE AI Music Video Contest 2027');
+  assert('clf music title', c2.label === 'AI 음악', c2.label);
+  const c3 = clf.classify('2026 LangChain Personal Agent Hackathon');
+  assert('clf hackathon title', c3.label === '해커톤', c3.label);
+  assert('clf confidence in range', c1.confidence > 0 && c1.confidence <= 1);
+  assert('clf neighbors returned', c1.neighbors.length === 3);
+
+  // --- Duplicate guard
+  const d1 = duplicateCheck({ title: 'NEXMUSE AI Music Video Contest 2027' }, dataset);
+  assert('dup exact match flagged', d1.status === 'duplicate', d1.status + ' ' + JSON.stringify(d1.matches[0]));
+  const d2 = duplicateCheck({ title: '2027 글로벌 K-푸드 숏폼 영상 공모전' }, dataset);
+  assert('dup new title not flagged', d2.status === 'new', d2.status + ' ' + JSON.stringify(d2.matches[0]));
+
+  // --- ICS & checklist
+  const ics = buildICS({ title: '테스트 공모전', deadline: '2027-01-15 18:00', url: 'https://example.org', description: '테스트' });
+  assert('ics has VCALENDAR/VEVENT/VALARM', /BEGIN:VCALENDAR/.test(ics) && /BEGIN:VEVENT/.test(ics) && (ics.match(/BEGIN:VALARM/g) || []).length === 2);
+  assert('ics dates formatted', /DTSTART:20270115T180000/.test(ics), ics);
+  const ck = buildChecklist(r1.fields, j1);
+  assert('checklist has items', ck.total >= 10, ck.total);
+
+  // --- Pipeline end-to-end (async)
+  const pipeline = new ContestLensPipeline(dataset, DEFAULT_PROFILE);
+  const out = await pipeline.analyze(byId('video-contest').text, { now: NOW });
+  assert('pipeline verdict', out.judgment.verdict === 'eligible', out.judgment.verdict);
+  assert('pipeline trace agents', out.trace.length === 6, out.trace.map((t) => t.agent).join(','));
+  assert('pipeline trace skipped llm', out.trace.some((t) => t.status === 'skipped'));
+  assert('pipeline classification', out.classification.label === 'AI 영상·숏폼', out.classification.label);
+  assert('pipeline priority', out.priority.score > 0 && ['최우선', '추천', '후순위'].includes(out.priority.label), JSON.stringify(out.priority));
+  assert('pipeline llm error null', out.llmError === null);
+
+  const out2 = await pipeline.analyze(byId('student-team-offline').text, { now: NOW });
+  assert('pipeline blocked sample', out2.judgment.verdict === 'blocked', out2.judgment.verdict);
+
+  window.__TEST_RESULTS__ = results;
+  const fails = results.filter((r) => !r.pass);
+  document.title = fails.length ? `FAIL (${fails.length})` : `PASS (${results.length})`;
+  document.getElementById('out').textContent = JSON.stringify({ total: results.length, failed: fails.length, fails, results }, null, 1);
+  window.__TESTS_DONE__ = true;
+}
+run().catch((e) => {
+  window.__TEST_RESULTS__ = [{ name: 'fatal', pass: false, detail: e.stack || String(e) }];
+  document.getElementById('out').textContent = 'FATAL: ' + (e.stack || e);
+  window.__TESTS_DONE__ = true;
+});
+</script>
+</body>
+</html>
